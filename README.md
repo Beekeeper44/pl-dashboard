@@ -4481,3 +4481,16 @@ that is the harness, not the app. Grading, Cards, Review, Card Type and Recomp
 all run clean.
 
 Run it before packaging, alongside `tools-check-undeclared.py`.
+
+## Export data
+
+The **Export data** pill downloads the Graders table as a CSV. It sits beside
+Refresh on Review, Card Type and Recomp → Total Recomps, and on the Graders
+table itself, which also covers Grading → Activity.
+
+- The table and the file read the same `graderCols()` and `graderTableRows()`,
+  so the file follows the pill, the grader filter and the Pacific/Manila toggle.
+- `Row Type` marks team totals. Filter them out before summing, or every number
+  doubles.
+- The grader filter on the table now uses `gFilterList`, like the KPIs. It was
+  an exact match, so typing part of a name left only the team totals.
