@@ -5,6 +5,7 @@
 // A mismatch here means the IDs are mapped to the wrong tabs, which would
 // otherwise show up as an empty or nonsensical dashboard rather than an error.
 
+import { requireUser } from './_auth.js';
 import { runQuery } from './ticker.js';
 
 const EXPECTED = {
@@ -42,6 +43,7 @@ function scoreShape(cols) {
 }
 
 export default async function handler(req, res) {
+  if (!(await requireUser(req, res, 'admin'))) return;
   const today = new Date().toISOString().slice(0, 10);
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
   const query = { start_date: weekAgo, end_date: today, grain: 'day' };

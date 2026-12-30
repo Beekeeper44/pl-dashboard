@@ -28,6 +28,8 @@
 // dashboard. Treat this route as the fallback for names scans don't cover.
 // ============================================================================
 
+import { requireUser } from './_auth.js';
+
 const UA = 'ArenaClub-PL-Dashboard/1.0 (internal ops dashboard)';
 
 // ESPN: headshot CDN is https://a.espncdn.com/i/headshots/{league}/players/full/{id}.png
@@ -284,12 +286,13 @@ async function proxyImage(url, res) {
   const buf = Buffer.from(await upstream.arrayBuffer());
   res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/png');
   res.setHeader('Content-Length', String(buf.length));
-  res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, immutable');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
   res.status(200).send(buf);
   return true;
 }
 
 export default async function handler(req, res) {
+  if (!(await requireUser(req, res))) return;
   const name  = String(req.query.name  || '').trim();
   const sport = String(req.query.sport || '').trim();
   const debug = req.query.debug === '1';
@@ -320,6 +323,6 @@ export default async function handler(req, res) {
     return;
   }
 
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
   res.status(200).json({ ...value, cached: !debug });
 }

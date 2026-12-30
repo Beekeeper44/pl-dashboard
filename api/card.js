@@ -5,6 +5,8 @@
 //   /api/card?id=34354   -> any card id
 //   /api/card?full=1     -> include the whole dataset_query
 
+import { requireUser } from './_auth.js';
+
 function shape(v, depth = 0) {
   if (v === null) return 'null';
   if (Array.isArray(v)) return `array[${v.length}]`;
@@ -18,6 +20,7 @@ function shape(v, depth = 0) {
 }
 
 export default async function handler(req, res) {
+  if (!(await requireUser(req, res, 'admin'))) return;
   const host = (process.env.METABASE_HOST || 'https://arena-club.metabaseapp.com')
     .replace(/\/+$/, '');
   const apiKey = process.env.METABASE_API_KEY;

@@ -4,9 +4,11 @@
 // sent, and what each transport returned. Paste the output when the dashboard
 // cannot load.
 
+import { requireUser } from './_auth.js';
 import { runQuery } from './ticker.js';
 
 export default async function handler(req, res) {
+  if (!(await requireUser(req, res, 'admin'))) return;
   // ?card=<known key>  or  ?id=<any Metabase question id>
   //
   // The id form runs a bare question with no parameters and reports its columns

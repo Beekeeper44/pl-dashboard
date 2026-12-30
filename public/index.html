@@ -1649,10 +1649,10 @@
             title="Reload this tab's data and pull the latest shared board">
       <span class="spin"></span><span id="grefreshtx">Refresh</span></button>
   </div>
-  <div class="fld" data-recomp-total hidden>
+  <div class="fld">
     <label>&nbsp;</label>
     <button class="ghost gexport" type="button"
-            title="Download the Graders table below as a CSV">Export data</button>
+            title="Download what this view is showing as a CSV">Export data</button>
   </div>
 </div>
 
@@ -2175,7 +2175,7 @@
   //
   // It exists because several rounds of this tab were spent unsure whether a
   // fix was actually live. The footer and one console line answer that.
-  var BUILD = "grading-fix-20260917-1656";
+  var BUILD = "login-20261229";
   try { console.info("PL DASHBOARD build", BUILD); } catch(e){}
 
   var TABS = {
@@ -4745,7 +4745,7 @@
       $("oakind-orders").setAttribute("aria-selected", v === "orders");
       // Orders need oRows loaded; the Assignments subtab normally fetches the
       // queue, so pull the order list if we have not got it.
-      if(v === "orders" && !oRows.length) load();
+      if(!(v === "orders" ? oRows.length : qRows.length)) load();
       renderOrderAssign();
     }
     $("oakind-cards").onclick  = function(){ setOaKind("cards"); };
@@ -9563,12 +9563,15 @@
   }
 
   // ---- table ----
-  function renderTable(){
-    var sorted = rows.slice().sort(function(a,b){
+  function cardTableRows(){
+    return rows.slice().sort(function(a,b){
       if(a.period!==b.period) return a.period<b.period?1:-1;
       if(a.slot!==b.slot) return (a.slot||0)-(b.slot||0);
       return a.series<b.series?-1:1;
     });
+  }
+  function renderTable(){
+    var sorted = cardTableRows();
     $("tbody").innerHTML = sorted.map(function(r){
       return "<tr><td>"+esc(r.period)+"</td><td>"+esc(r.hour_block||r.hour_label)+"</td>"+
         '<td><span class="pill '+esc(r.source)+'">'+esc(r.source)+"</span></td>"+
@@ -9785,45 +9788,178 @@
     if(/^[=+\-@\t\r]/.test(v)) v = "'" + v;   // a name must not run as a formula
     return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v;
   }
-  function graderCsv(){
-    var cols = graderCols(), tag = " " + tzTag();
+  // What the current tab and pill are showing, as {name, head, rows}. One entry
+  // per view, each reading the same filtered list its own renderer reads.
+  // Snapshot views export every matching row, including past any on-screen cap.
+  function exportOf(){
+    var tag = " " + tzTag();
+    if(TAB==="orders") return exportOrders();
+    if(TAB==="grading" && !gIsActivity()){
+      return {name:"grading-"+gPill+"-"+gSel,
+        head:["Order #","Order status","Due","AC #","Pre-graded","Card status","Side","Kind",
+              "Task status","Days in queue","On card","Task link"],
+        rows:gFiltered(gSel).map(function(t){
+          return [t.order, prettyStatus(t.ordStat), String(t.due||"").slice(0,10), t.ac, t.pre?"Yes":"No",
+                  prettyStatus(t.cardStatus), t.side.replace(/_/g," "), t.kind,
+                  gTaskLabel(t.status), t.days, t.onCard, t.taskUrl];
+        })};
+    }
+    if(TAB==="recomp" && SUB!=="total") return exportRecomp();
+    if(TAB==="cards"){
+      return {name:"cards", periods:rows.map(function(r){ return r.period; }),
+        head:["Period","Hour"+tag,"Source","Card type","Cards","Shift days","Avg per shift"],
+        rows:cardTableRows().map(function(r){
+          return [r.period, r.hour_block||r.hour_label, r.source, r.card_type,
+                  r.cards, r.shift_days, r.avg_per_shift||0];
+        })};
+    }
+    var view = TAB==="review" ? RVSUB : TAB==="cardtype" ? CTSUB
+             : TAB==="grading" ? gAct + (gActSel ? "-"+gActSel : "") : SUB;
+    var cols = graderCols(), list = graderTableRows();
     var head = cols.map(function(c){ return c[1].indexOf("h:")===0 ? c[0]+tag : c[0]; });
     // Row Type lets a pivot or SUM leave out the team totals, which would
     // otherwise double every number.
     head.splice(2, 0, "Row Type");
-    var body = graderTableRows().map(function(r){
-      var line = cols.map(function(c){
-        return c[1].indexOf("h:")===0 ? (r.hours[c[1].slice(2)]||0) : r[c[1]];
-      });
-      line.splice(2, 0, r.isTotal ? "Team total" : "Grader");
-      return line;
-    });
-    return [head].concat(body).map(function(l){ return l.map(csvCell).join(","); }).join("\r\n");
+    return {name:TAB+"-"+view, periods:list.map(function(r){ return r.period; }), head:head,
+      rows:list.map(function(r){
+        var line = cols.map(function(c){
+          return c[1].indexOf("h:")===0 ? (r.hours[c[1].slice(2)]||0) : r[c[1]];
+        });
+        line.splice(2, 0, r.isTotal ? "Team total" : "Grader");
+        return line;
+      })};
   }
-  function graderCsvName(){
-    var view = TAB==="review" ? RVSUB : TAB==="cardtype" ? CTSUB
-             : TAB==="grading" ? gAct + (gActSel ? "-"+gActSel : "") : SUB;
+
+  function exportRecomp(){
+    if(SUB==="age"){
+      var noun = ageNoun();
+      return {name:"recomp-ev-age-"+AGESRC, periods:rrows.map(function(r){ return r.period; }),
+        head:["Period","Pack","Sport",noun.charAt(0).toUpperCase()+noun.slice(1),"Avg EV age (days)",
+              "Median","75th pct","90th pct","Oldest","% over 7 days","% over 30 days","% over 90 days"],
+        rows:rrows.slice().sort(function(a,b){
+          return a.period!==b.period ? (a.period<b.period?1:-1) : b.sold-a.sold;
+        }).map(function(r){
+          return [r.period,r.pack,sportLabel(r.sport),r.sold,r.avg_age,r.median_age,r.p75_age,
+                  r.p90_age,r.oldest_age,r.pct7,r.pct30,r.pct90];
+        })};
+    }
+    if(SUB==="zone"){
+      var sel = $("zsport").value || "";
+      return {name:"recomp-hot-cold"+(sel?"-"+sel:""), dated:true,
+        head:["Player","Sport","Cards","Available","In packs","Recomped","Last recomp"],
+        rows:zrows.filter(function(r){ return (!sel || r.sport===sel) && !isSnoozed(r.player); })
+          .sort(function(a,b){ return b.cards-a.cards; })
+          .map(function(r){ return [r.player,sportLabel(r.sport),r.cards,r.available,r.inPacks,r.recomped,r.lastRecomp]; })};
+    }
+    if(SUB==="highend"){
+      return {name:"recomp-high-end-"+heTier, periods:[heDate],
+        head:["Finished","Sport","Company","Grade","Set","Player","Parallel","Est. value","Last comp",
+              "Change %","User","Reviewed","Link"],
+        rows:heFiltered().map(function(r){
+          return [r.finished,sportLabel(r.sport),r.company.toUpperCase(),r.grade,r.set,r.player,r.parallel,
+                  r.ev,r.last,r.pct===null?null:Math.round(r.pct*10)/10,r.user,heIsDone(r)?"Yes":"No",r.url];
+        })};
+    }
+    if(SUB==="daily"){
+      var day = displayISO(dailyDate), out = [];
+      DAILY_COLS.forEach(function(c){
+        (dailyData()[c.key]||[]).forEach(function(l){
+          if(l.text.trim()) out.push([day,c.label,l.text,(l.who||[]).join(", "),l.done?"Yes":"No"]);
+        });
+      });
+      return {name:"recomp-daily", periods:[day], head:["Date","List","Line","Assigned to","Done"], rows:out};
+    }
+    // Assignments: one row per person per piece of work.
+    var jobs = [], daily = dailyJobsByWho();
+    Object.keys(zAssign).forEach(function(k){
+      var a = zAssign[k];
+      (a.who||[]).forEach(function(n){ jobs.push([n,"Player",a.player,sportLabel(a.sport),a.cards,a.note||"",""]); });
+    });
+    Object.keys(daily).forEach(function(n){
+      daily[n].forEach(function(j){ jobs.push([n,"Daily line",j.text,j.col,null,"",displayISO(j.date)]); });
+    });
+    jobs.sort(function(a,b){ return a[0].localeCompare(b[0]); });
+    return {name:"recomp-assignments", head:["Person","Type","Work","Sport or list","Cards","Note","Date"], rows:jobs};
+  }
+
+  // The screen draws a dash for "no category"; a file wants an empty cell.
+  function catCell(c, raw){ var v = categoryLabel(c, raw); return v==="\u2014" ? "" : v; }
+  function exportOrders(){
+    if(OSUB==="queue"){
+      return {name:"orders-card-queue",
+        head:["AC #","Player","Order #","Order status","Due","Card status","Pre-graded","Category",
+              "Task status","Days in process","Assignee","Card link","Task link"],
+        rows:sortRows(qFiltered(), qSort, QCOLS).map(function(r){
+          return [r.ac,r.player,r.order,prettyStatus(r.ordStat),r.due.slice(0,10),prettyStatus(r.cardStatus),
+                  r.pre?"Yes":"No",catCell(r.cat,r.catRaw),r.taskStat,oDays[orderKeyOf(r.order)],
+                  cardAssign[cardKey(r)]||"",r.cardUrl,r.taskUrl];
+        })};
+    }
+    if(OSUB==="assign"){
+      var q = (($("oa-search")||{}).value||"").trim(), out = [];
+      oaRows().forEach(function(r){
+        oaHolders(r).forEach(function(h){
+          if(!h || (q && !graderMatches(h,q))) return;
+          var isOrder = OAKIND==="orders" && r._unit!=="card";
+          out.push([h, isOrder?"Order":"Card", isOrder?r.number:r.order, isOrder?"":r.ac,
+                    catCell(r.cat,r.catRaw), String(r.due||"").slice(0,10),
+                    isOrder?r.days:oDays[orderKeyOf(r.order)], isOrder?r.url:(r.taskUrl||r.cardUrl)]);
+        });
+      });
+      out.sort(function(a,b){ return a[0].localeCompare(b[0]); });
+      return {name:"orders-assignments", head:["Person","Type","Order #","AC #","Category","Due","Days in process","Link"], rows:out};
+    }
+    if(OSUB==="done"){
+      var done = [];
+      completedTotals().people.forEach(function(p){
+        Object.keys(p.cats).forEach(function(c){ done.push([p.name,catCell(c),p.cats[c]]); });
+      });
+      return {name:"orders-breakdown", head:["Team member","Category","Done"], rows:done};
+    }
+    if(OSUB==="team"){
+      var rev = TEAMKIND==="review";
+      return {name:"orders-team-"+TEAMKIND, head:["Name","Primary","2nd option",rev?"Orders held":"Cards held"],
+        rows:teamPeople().map(function(p){
+          var s = skillRec(p), f = function(c){ return catCell(c); };
+          return [p,s.primary.map(f).join(", "),s.secondary.map(f).join(", "),rev?orderSizeOf(p):queueSizeOf(p)];
+        })};
+    }
+    return {name:"orders",
+      head:["Order #","Status","% done","Customer","Kind","Due","Category","Days in process","Raw","Pre-graded","Reviewer","Link"],
+      rows:sortRows(oFiltered(), oSort, OCOLS).map(function(r){
+        var p = orderProgress(r.number);
+        return [r.number,prettyStatus(r.status),p?p.pct:null,r.name,r.kind,r.due.slice(0,10),
+                catCell(r.cat,r.catRaw),r.days,r.raw,r.pre,orderReviewers(r.number).join(", "),r.url];
+      })};
+  }
+
+  function exportFile(x){
+    var iso = function(d){ return /^\d{4}-\d{2}-\d{2}$/.test(d); };
     // Dates come from the loaded rows, not the date boxes: those can be edited
     // without pressing Enter, and the file must be named for what is in it.
-    var p = graderTableRows().map(function(r){ return r.period; })
-      .filter(function(d){ return /^\d{4}-\d{2}-\d{2}$/.test(d); }).sort();
-    if(!p.length) p = [$("start_date").value, $("end_date").value].filter(Boolean);
-    var span = !p.length ? "" : p[0]===p[p.length-1] ? "_"+p[0] : "_"+p[0]+"_to_"+p[p.length-1];
-    return "pl-" + TAB + "-" + view + span + ".csv";
+    // Snapshot views have no window, so they carry today's date.
+    var p = (x.periods||[]).filter(iso).sort();
+    if(!p.length && (x.periods || x.dated)) p = [$("start_date").value, $("end_date").value].filter(iso);
+    if(!p.length) p = [todayISO()];
+    var span = p[0]===p[p.length-1] ? p[0] : p[0]+"_to_"+p[p.length-1];
+    return {name:"pl-"+x.name+"_"+span+".csv",
+      text:[x.head].concat(x.rows).map(function(l){ return l.map(csvCell).join(","); }).join("\r\n")};
   }
-  function exportGraders(btn){
-    var n = graderTableRows().length, msg = "No data yet", good = false;
-    if(n){
-      try {
+  function exportView(btn){
+    var msg = "No data yet", good = false;
+    try {
+      var x = exportOf(), n = x.rows.length;
+      if(n){
+        var f = exportFile(x);
         // The BOM makes Excel read the file as UTF-8 (the star, accented names).
-        var url = URL.createObjectURL(new Blob(["\ufeff"+graderCsv()], {type:"text/csv"}));
+        var url = URL.createObjectURL(new Blob(["\ufeff"+f.text], {type:"text/csv"}));
         var a = document.createElement("a");
-        a.href = url; a.download = graderCsvName();
+        a.href = url; a.download = f.name;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
         msg = "Exported " + fmt(n) + (n===1 ? " row" : " rows"); good = true;
-      } catch(e){ msg = "Export failed"; }
-    }
+      }
+    } catch(e){ msg = "Export failed"; try { console.error("export", e); } catch(_){} }
     clearTimeout(btn._reset);
     btn.textContent = msg;
     btn.className = "ghost gexport " + (good ? "ok" : "bad");
@@ -10199,6 +10335,8 @@
   // query that never used the dates in the first place.
   function tabUsesDates(){ return !ownsBody(TAB); }
 
+  var loadSeq = 0;
+  function loadKey(){ var q = params(); return q.get("tab") + "/" + (q.get("view") || ""); }
   function load(){
     if(tabUsesDates()){
       if(!$("start_date").value || !$("end_date").value){
@@ -10212,6 +10350,13 @@
     }
     setRunBusy(true);
     setDot("");
+
+    // A reply belongs to the view that asked for it. The branches below pick
+    // where to put the rows from whichever view is open NOW, so a slow reply
+    // landing after a tab switch filled the wrong list (card rows shown as
+    // orders). Late and overtaken replies are dropped instead.
+    var asked = loadKey(), seq = ++loadSeq;
+    function late(){ return seq !== loadSeq || asked !== loadKey(); }
 
     return fetch(API+"?"+params().toString(), {headers:{"Accept":"application/json"}})
       .then(function(res){
@@ -10235,6 +10380,7 @@
         });
       })
       .then(function(data){
+        if(late()) return;
         loadFailed = false;
         var arr = Array.isArray(data) ? data
                 : (data && Array.isArray(data.rows)) ? data.rows
@@ -10386,7 +10532,7 @@
           banner(shapeWarn,"err");
           setDot("err");
         } else if(empty){
-          banner("Query ran but returned no rows for this date range.","");
+          banner(ownsBody() ? "Query ran but returned no rows." : "Query ran but returned no rows for this date range.","");
           setDot("stale");
         } else {
           banner("");
@@ -10394,6 +10540,7 @@
         }
       })
       .catch(function(err){
+        if(late()) return;
         loadFailed = true;
         rows = []; grows = []; rrows = [];
         // Surface the reason inside the High End panel too — a banner above the
@@ -10438,7 +10585,7 @@
         $("f-updated").textContent = "Load failed";
       })
       .then(function(){
-        setRunBusy(false);
+        if(seq === loadSeq) setRunBusy(false);   // a newer load clears its own
         return loadFailed ? "error" : "ok";
       });
   }
@@ -10470,6 +10617,7 @@
   }
 
   function setTab(name){
+    banner("");   // a message belongs to the tab that raised it
     if(!TABS[name]) return;
     TAB = name;
     var cfg = TABS[name];
@@ -10805,7 +10953,7 @@
     });
   };
   document.querySelectorAll(".gexport").forEach(function(b){
-    b.onclick = function(){ exportGraders(b); };
+    b.onclick = function(){ exportView(b); };
   });
   ["grain","source","card_type"].forEach(function(id){ $(id).onchange = load; });
 
@@ -11032,5 +11180,287 @@
     </div>
   </div>
 </div>
+
+<!-- ===== Sign-in and Users. Talks to /api/auth. The API routes are what
+     protect the data; this screen only asks for the sign-in. ===== -->
+<style>
+  .au{position:fixed;inset:0;z-index:300;background:var(--bg);color:var(--tx);overflow:auto;font-family:var(--sans)}
+  .au-login{display:flex;align-items:center;justify-content:center;padding:24px}
+  .au-card{width:100%;max-width:400px;background:var(--panel);border:1px solid var(--line2);border-radius:14px;padding:28px}
+  .au-card img{width:64px;height:auto;display:block;margin:0 auto 14px}
+  .au h2{margin:0 0 6px;font-size:24px;letter-spacing:0;text-transform:none;color:var(--tx);font-family:var(--sans)}
+  .au-card h2{text-align:center}
+  .au p{margin:0 0 16px;font-size:15px;line-height:1.45;color:var(--tx)}
+  .au-card p{text-align:center}
+  .au label{display:block;font-size:14px;font-weight:700;color:var(--neon);margin:0 0 14px;text-transform:none;letter-spacing:0;font-family:var(--sans)}
+  .au input,.au select{display:block;width:100%;margin-top:6px;padding:11px 12px;font-size:16px;font-family:var(--sans);
+    background:var(--bg);color:var(--tx);border:1px solid var(--line2);border-radius:9px;height:auto}
+  .au input:focus-visible,.au select:focus-visible,.au button:focus-visible{outline:2px solid var(--neon);outline-offset:2px}
+  .au button{cursor:pointer;font-family:var(--sans);font-size:14px;font-weight:700;border-radius:999px;
+    padding:9px 15px;background:transparent;color:var(--tx);border:1px solid var(--line2);text-transform:none;letter-spacing:0;height:auto}
+  .au button:hover{border-color:var(--neon)}
+  .au button.go{background:var(--neon);border-color:var(--neon);color:#06240A}
+  .au-card button.go{width:100%;font-size:16px;padding:12px}
+  .au-card button.lk{display:block;margin:14px auto 0;border:0;color:var(--neon);text-decoration:underline}
+  .au-err{min-height:20px;margin:10px 0 0 !important;color:#FF8A8A !important;font-weight:700}
+  .au-err.ok{color:var(--neon) !important}
+  .au-page{max-width:1180px;margin:0 auto;padding:26px 22px 60px}
+  .au-top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+  .au-top>div:last-child{display:flex;gap:8px;flex-wrap:wrap}
+  .au-box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .au-add{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+  .au-add label{margin:0;flex:1 1 210px}.au-add label.sm{flex:0 1 140px}
+  .au-tw{overflow-x:auto}
+  .au table{width:100%;border-collapse:collapse;min-width:820px;font-family:var(--mono)}
+  .au th{text-align:left;padding:0;border-bottom:1px solid #1E4A2A}
+  .au th button{border:0;border-radius:6px;padding:12px 8px;font-family:var(--mono);font-size:14px;color:var(--tx)}
+  .au th button::after{content:" \2195";color:var(--neon)}
+  .au th[aria-sort=ascending] button::after{content:" \2191"}
+  .au th[aria-sort=descending] button::after{content:" \2193"}
+  .au td{padding:14px 8px;border-bottom:1px solid #1E4A2A;font-size:14px;color:var(--tx);vertical-align:middle;font-family:var(--mono)}
+  .au td .em{color:var(--neon);margin-top:4px}
+  .au td select{width:auto;margin:0;padding:8px 10px;font-size:14px;font-weight:700;font-family:var(--mono);cursor:pointer;border-color:#1E4A2A}
+  .au td select:disabled{cursor:not-allowed;opacity:1;color:var(--neon)}
+  .au td button{display:block;padding:3px 6px;margin:2px 0;border:0;border-radius:4px;font-size:14px;font-family:var(--mono);font-weight:500;text-decoration:underline;text-underline-offset:4px}
+  .au td button:hover{color:var(--neon)}
+  .au td button.arm{background:#FF5C5C;color:#1A0505}
+  .au td b.no{color:#FF8A8A}
+  .au-link{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-color:var(--neon)}
+  .au-link code{flex:1 1 300px;font-family:var(--mono);font-size:13px;word-break:break-all;color:var(--tx)}
+  .au-link p{flex:1 1 100%;margin:0}
+</style>
+
+<div class="au au-login" id="auLogin">
+  <form class="au-card" id="auForm" hidden>
+    <img id="auLogo" alt="Precision Labeling">
+    <h2 id="auTitle">Sign in</h2>
+    <p id="auIntro"></p>
+    <label id="auEmailW">Email<input id="auEmail" type="email" autocomplete="username" autocapitalize="none"></label>
+    <label id="auCodeW" hidden>Setup code<input id="auCode" type="password" autocomplete="off"></label>
+    <label id="auCurW" hidden>Current password<input id="auCur" type="password" autocomplete="current-password"></label>
+    <label><span id="auPassL">Password</span><input id="auPass" type="password" autocomplete="current-password"></label>
+    <label id="auPass2W" hidden>Type it again<input id="auPass2" type="password" autocomplete="new-password"></label>
+    <button class="go" id="auGo" type="submit">Sign in</button>
+    <p class="au-err" id="auErr" role="alert"></p>
+    <button class="lk" id="auAlt" type="button" hidden></button>
+  </form>
+</div>
+
+<div class="au" id="auUsers" hidden>
+  <div class="au-page">
+    <div class="au-top">
+      <div><h2 id="auUTitle">Users</h2><p id="auUSub" style="margin:0"></p></div>
+      <div>
+        <button type="button" id="auPw">Change my password</button>
+        <button type="button" id="auOut">Sign out</button>
+        <button type="button" class="go" id="auBack">Back to dashboard</button>
+      </div>
+    </div>
+    <div id="auAdmin" hidden>
+      <form class="au-box au-add" id="auAdd">
+        <label>Name<input id="auNName" autocomplete="off" required></label>
+        <label>Email<input id="auNEmail" type="email" autocomplete="off" required></label>
+        <label class="sm">Role<select id="auNRole"><option value="member">Member</option><option value="admin">Admin</option></select></label>
+        <button class="go" type="submit">Add user</button>
+      </form>
+      <div class="au-box au-link" id="auLink" hidden>
+        <p id="auLinkFor"></p><code id="auLinkUrl"></code>
+        <button type="button" class="go" id="auCopy">Copy link</button>
+        <button type="button" id="auMail">Open email</button>
+      </div>
+      <p class="au-err" id="auUErr" role="alert" style="margin:0 0 10px !important"></p>
+      <div class="au-tw"><table><thead><tr id="auHead"><th data-k="name"><button type="button">User</button></th><th data-k="role"><button type="button">role</button></th><th data-k="status"><button type="button">status</button></th><th data-k="last_login"><button type="button">last sign-in</button></th><th aria-label="Actions"></th></tr></thead><tbody id="auRows"></tbody></table></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var el = function(id){ return document.getElementById(id); };
+  var me = null, mode = "login", setupOn = false, invite = "", link = null;
+  var safe = function(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return "&#" + c.charCodeAt(0) + ";"; }); };
+
+  function call(body){
+    return window.fetch("api/auth", body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : undefined)
+      .then(function(r){
+        return r.json().catch(function(){ return {}; }).then(function(d){
+          if(r.ok) return d;
+          var e = new Error(typeof d.error === "string" ? d.error : "Couldn't reach the server. Try again.");
+          e.status = r.status; throw e;
+        });
+      });
+  }
+
+  // A sign-in that ends while the page is open brings the sign-in screen back.
+  var plain = window.fetch;
+  window.fetch = function(input){
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    return plain.apply(window, arguments).then(function(r){
+      if(r.status === 401 && me && /(^|\/)api\/(?!auth)/.test(url)){ me = null; show("login", "You were signed out. Sign in again."); }
+      return r;
+    });
+  };
+
+  function show(m, note){
+    mode = m;
+    var fresh = m !== "login";
+    el("auLogo").src = document.querySelector("header .logo").src;
+    el("auUsers").hidden = true;
+    el("auLogin").hidden = false; el("auForm").hidden = false;
+    el("auTitle").textContent = {login:"Sign in", setup:"Set the admin password", invite:"Create your password", password:"Change your password"}[m];
+    el("auIntro").textContent = note || {login:"PL Dashboard", setup:"For Alan only. Use the setup code from Vercel.", invite:"", password:"You'll be signed out on your other devices."}[m];
+    el("auEmailW").hidden = m !== "login";
+    el("auCodeW").hidden = m !== "setup";
+    el("auCurW").hidden = m !== "password";
+    el("auPass2W").hidden = !fresh;
+    el("auPassL").textContent = fresh ? "New password (10+ characters)" : "Password";
+    el("auPass").autocomplete = fresh ? "new-password" : "current-password";
+    el("auGo").textContent = m === "login" ? "Sign in" : "Save password";
+    el("auAlt").hidden = m === "login" ? !setupOn : m === "invite";
+    el("auAlt").textContent = m === "login" ? "Admin setup" : m === "password" ? "Cancel" : "Back to sign in";
+    el("auErr").textContent = "";
+    ["auPass","auPass2","auCode","auCur"].forEach(function(id){ el(id).value = ""; });
+    (m === "login" ? el("auEmail") : m === "setup" ? el("auCode") : m === "password" ? el("auCur") : el("auPass")).focus();
+  }
+  el("auAlt").onclick = function(){
+    if(mode === "password"){ el("auLogin").hidden = true; openAccount(); }
+    else show(mode === "login" ? "setup" : "login");
+  };
+
+  el("auForm").onsubmit = function(ev){
+    ev.preventDefault();
+    var pw = el("auPass").value, err = el("auErr");
+    err.textContent = "";
+    if(mode !== "login"){
+      if(pw.length < 10){ err.textContent = "Use at least 10 characters."; return; }
+      if(pw !== el("auPass2").value){ err.textContent = "The two passwords don't match."; return; }
+    }
+    el("auGo").disabled = true;
+    call(mode === "login"  ? {action:"login", email:el("auEmail").value, password:pw}
+       : mode === "setup"  ? {action:"setup", code:el("auCode").value, password:pw}
+       : mode === "invite" ? {action:"invite_accept", token:invite, password:pw}
+       : {action:"password", current:el("auCur").value, password:pw})
+      .then(function(){
+        // Reload so every panel starts from a signed-in request.
+        if(location.hash.indexOf("#invite=") === 0) history.replaceState(null, "", location.pathname + location.search);
+        location.reload();
+      })
+      .catch(function(e){ err.textContent = e.message; el("auGo").disabled = false; });
+  };
+
+  function enter(user){
+    me = user;
+    el("auLogin").hidden = true;
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "tab"; b.id = "acctbtn"; b.style.marginLeft = "auto";
+    b.textContent = me.role === "admin" ? "Users" : "My account";
+    b.title = "Signed in as " + me.name;
+    b.onclick = openAccount;
+    document.querySelector("nav.tabs").appendChild(b);
+  }
+
+  function openAccount(){
+    var admin = me.role === "admin";
+    el("auUsers").hidden = false; el("auAdmin").hidden = !admin; el("auLink").hidden = true;
+    el("auUTitle").textContent = admin ? "Users" : "My account";
+    el("auUSub").textContent = "Signed in as " + me.name + " (" + me.email + "), " + me.role;
+    if(admin) refresh();
+  }
+  el("auBack").onclick = function(){ el("auUsers").hidden = true; };
+  el("auPw").onclick   = function(){ show("password"); };
+  el("auOut").onclick  = function(){ call({action:"logout"}).then(function(){ location.reload(); }, say); };
+  function say(e){ el("auUErr").className = "au-err"; el("auUErr").textContent = e.message; }
+  var list = [], owner = "", sortKey = "name", sortUp = true;
+  function statusOf(u){
+    return !u.active ? "off" : u.has_password ? "active" : u.link_open ? "invited" : "needs invite";
+  }
+  function draw(){
+    var val = function(u){ return String((sortKey === "status" ? statusOf(u) : u[sortKey]) || "").toLowerCase(); };
+    var rows = list.slice().sort(function(a, b){
+      return (sortUp ? 1 : -1) * val(a).localeCompare(val(b)) || a.name.localeCompare(b.name);
+    });
+    document.querySelectorAll("#auHead th[data-k]").forEach(function(th){
+      th.setAttribute("aria-sort", th.getAttribute("data-k") !== sortKey ? "none" : sortUp ? "ascending" : "descending");
+    });
+    el("auRows").innerHTML = rows.map(function(u){
+      var own = u.email === owner, st = statusOf(u);
+      var act = function(what, text){ return '<button type="button" data-do="' + what + '">' + text + '</button>'; };
+      return '<tr data-email="' + safe(u.email) + '"><td><b>' + safe(u.name) + '</b><div class="em">' + safe(u.email) + '</div></td>'
+        + '<td><select data-do="role" aria-label="Role for ' + safe(u.name) + '"' + (own ? " disabled" : "") + '><option value="member">member</option><option value="admin"' + (u.role === "admin" ? " selected" : "") + '>admin</option></select></td>'
+        + '<td><b' + (st === "active" ? "" : st === "off" ? ' class="no"' : ' style="color:var(--neon)"') + '>' + st + '</b></td>'
+        + '<td>' + (u.last_login ? safe(new Date(u.last_login).toLocaleString("en-US", {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})) : "never") + '</td>'
+        + '<td>' + (own ? (u.email === me.email ? "you" : "") : (u.active ? act("invite", u.has_password ? "reset password" : "get invite link") + act("off", "turn off") : act("on", "turn on")) + act("remove", "remove")) + '</td></tr>';
+    }).join("");
+  }
+  el("auHead").addEventListener("click", function(ev){
+    var th = ev.target.closest("th[data-k]"); if(!th) return;
+    var k = th.getAttribute("data-k");
+    sortUp = k === sortKey ? !sortUp : true; sortKey = k; draw();
+  });
+  function refresh(note){
+    return call({action:"users"}).then(function(d){
+      el("auUErr").className = "au-err ok"; el("auUErr").textContent = note || "";
+      list = d.users; owner = d.owner; draw();
+    }).catch(say);
+  }
+  el("auRows").addEventListener("change", function(ev){
+    if(ev.target.getAttribute("data-do") !== "role") return;
+    call({action:"update", email:ev.target.closest("tr").getAttribute("data-email"), role:ev.target.value})
+      .then(function(){ refresh("Role saved."); }, function(e){ refresh().then(function(){ say(e); }); });
+  });
+  el("auRows").addEventListener("click", function(ev){
+    var b = ev.target.closest("button[data-do]"); if(!b) return;
+    var email = b.closest("tr").getAttribute("data-email"), what = b.getAttribute("data-do");
+    if(what === "remove" && !b.classList.contains("arm")){
+      b.classList.add("arm"); b.textContent = "click again to remove";
+      setTimeout(function(){ b.classList.remove("arm"); b.textContent = "remove"; }, 3500);
+      return;
+    }
+    var flip = what === "on" || what === "off";
+    var body = {action: flip ? "update" : what, email:email};
+    if(flip) body.active = what === "on";
+    call(body).then(function(d){
+      if(what !== "invite"){ el("auLink").hidden = true; return refresh(what === "remove" ? "User removed." : what === "on" ? "Turned on." : "Turned off. They are signed out everywhere."); }
+      link = {url:location.origin.replace(/^null$/, "") + location.pathname + "#invite=" + d.token, name:d.name, email:d.email};
+      el("auLinkFor").innerHTML = "One-time link for <b>" + safe(d.name) + "</b>. It works once and expires in 7 days. Send it only to " + safe(d.email) + ".";
+      el("auLinkUrl").textContent = link.url; el("auCopy").textContent = "Copy link"; el("auLink").hidden = false;
+      el("auLink").scrollIntoView({block:"center"});
+      refresh();
+    }, say);
+  });
+  el("auCopy").onclick = function(){
+    navigator.clipboard.writeText(link.url).then(function(){ el("auCopy").textContent = "Copied"; },
+      function(){ el("auCopy").textContent = "Select the link and copy it"; });
+  };
+  el("auMail").onclick = function(){
+    location.href = "mailto:" + encodeURIComponent(link.email) + "?subject=" + encodeURIComponent("Your PL Dashboard sign-in")
+      + "&body=" + encodeURIComponent("Hi " + link.name.split(" ")[0] + ",\n\nUse this link to create your password for the PL Dashboard. It works once and expires in 7 days.\n\n" + link.url + "\n");
+  };
+  el("auAdd").onsubmit = function(ev){
+    ev.preventDefault();
+    var name = el("auNName").value;
+    call({action:"add", name:name, email:el("auNEmail").value, role:el("auNRole").value})
+      .then(function(){ el("auAdd").reset(); refresh(name + " added. Get their invite link below."); }, say);
+  };
+
+  // ---- start ----
+  function start(){
+    var m = /^#invite=([\w-]+)$/.exec(location.hash);
+    call().then(function(d){
+      setupOn = !!d.setup;
+      if(m){
+        invite = m[1];
+        return call({action:"invite_info", token:invite}).then(function(u){
+          show("invite", "Hi " + u.name + ". You'll sign in with " + u.email + ".");
+        }, function(e){ if(d.me) enter(d.me); else show("login", e.message); });
+      }
+      if(d.me) enter(d.me); else show("login");
+    }).catch(function(e){ show("login", e.message); });
+  }
+  window.addEventListener("hashchange", function(){ if(/^#invite=/.test(location.hash)) location.reload(); });
+  start();
+})();
+</script>
 </body>
 </html>

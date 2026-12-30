@@ -32,6 +32,7 @@
 //        key:     required for daily — the ISO shift date
 // ---------------------------------------------------------------------------
 
+import { requireUser } from './_auth.js';
 import { neon } from '@neondatabase/serverless';
 
 const DB_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL;
@@ -183,6 +184,7 @@ function memReadAll() {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  if (!(await requireUser(req, res))) return;
 
   try {
     if (req.method === 'GET') {

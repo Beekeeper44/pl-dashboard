@@ -4,6 +4,9 @@
 // This function holds the API key and forwards filter values as native-query
 // parameters. The key never reaches the client.
 
+import { requireUser } from './_auth.js';
+import { gzipSync } from 'node:zlib';
+
 const HOST_DEFAULT = 'https://arena-club.metabaseapp.com';
 
 // Each tab/sub-tab maps to its own saved question. Env vars override the
@@ -487,6 +490,7 @@ export async function runQuery(key, query, opts) {
 }
 
 export default async function handler(req, res) {
+  if (!(await requireUser(req, res))) return;
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
     return res.status(405).json({ error: 'Method not allowed' });
@@ -511,8 +515,7 @@ export default async function handler(req, res) {
 
   try {
     const { rows, cardId, via, tagInfo, parameters } = await runQuery(key, q);
-    const ttl = Number(process.env.TICKER_CACHE_SECONDS || 30);
-    res.setHeader('Cache-Control', `s-maxage=${ttl}, stale-while-revalidate=60`);
+    // No shared cache: a CDN copy would be served to people who aren't signed in.
     res.setHeader('X-Metabase-Card-Id', cardId);
     res.setHeader('X-Metabase-Transport', via);
     // A parameterised question that matches nothing returns 200 with zero rows
@@ -525,6 +528,16 @@ export default async function handler(req, res) {
     }
     if (tagInfo?.note) res.setHeader('X-Metabase-Tags', String(tagInfo.note).slice(0, 300));
     res.setHeader('X-Metabase-Rows', Array.isArray(rows) ? rows.length : 0);
+    // Vercel refuses a function reply over 4.5 MB, and the grading queues run to
+    // tens of thousands of rows. Compressed they are well under that, and the
+    // browser unpacks them by itself.
+    const body = JSON.stringify(rows);
+    if (body.length > 1e6 && /\bgzip\b/.test(String(req.headers?.['accept-encoding'] || ''))) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      return res.status(200).send(gzipSync(body));
+    }
     return res.status(200).json(rows);
   } catch (err) {
     return res.status(err.status || 500).json({

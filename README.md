@@ -6,10 +6,10 @@ Card release ticker and recomp throughput, backed by Metabase.
 
 1. Push this folder to a Git repo and import it in Vercel, **or** run `vercel`
    from this directory.
-2. Framework preset: **Other**. No build step, no dependencies.
+2. Framework preset: **Other**. No build step.
 3. Set one environment variable — `METABASE_API_KEY`. Everything else has a
    working default (see below).
-4. Deploy, then open **`/api/verify`** before anything else.
+4. Deploy, then sign in and open **`/api/verify`**.
 
 ### `/api/verify`
 
@@ -28,6 +28,21 @@ the columns its tab expects. Statuses:
 The dashboard also self-checks on every load: if a tab receives the wrong
 shape, it says so and names the env vars, rather than rendering blank.
 
+## Sign-in and users
+
+- `api/_auth.js` holds accounts and sessions; `api/auth.js` is the route. Every
+  other route calls `requireUser()` first. **A new route must do the same**, or
+  it is open to anyone with the URL.
+- First deploy: set `SETUP_CODE`, open the site, choose **Admin setup** and set
+  the owner password. Then delete `SETUP_CODE` and redeploy. Put it back only if
+  the owner forgets the password.
+- No open sign-up and no default passwords. Admins add people on the **Users**
+  tab and send each one a one-time link (7 days).
+- Sessions last 30 days and renew when the page opens. Turning a user off signs
+  them out everywhere. 8 wrong passwords lock that person for 15 minutes.
+- `/api/verify`, `/api/debug` and `/api/card` are for admins only.
+- API replies are never put in a shared cache.
+
 ## Environment variables
 
 | Variable | Required | Default |
@@ -39,7 +54,8 @@ shape, it says so and names the env vars, rather than rendering blank.
 | `METABASE_EV_AGE_CARD_ID` | no | `34387` — Recomp → Avg EV Age |
 | `METABASE_ORDERS_CARD_ID` | no | `35872` — Orders → Orders |
 | `METABASE_CARD_QUEUE_CARD_ID` | no | `35905` — Orders → Card Queue |
-| `TICKER_CACHE_SECONDS` | no | `30` |
+| `DATABASE_URL` | **yes** | Set by connecting Neon under Storage. Sign-in needs it. |
+| `SETUP_CODE` | first deploy | 16+ characters. Lets Alan set his password. |
 
 Question IDs are assumed to map in the order they were provided. `/api/verify`
 confirms or corrects this.
@@ -4484,13 +4500,23 @@ Run it before packaging, alongside `tools-check-undeclared.py`.
 
 ## Export data
 
-The **Export data** pill downloads the Graders table as a CSV. It sits beside
-Refresh on Review, Card Type and Recomp → Total Recomps, and on the Graders
-table itself, which also covers Grading → Activity.
+The **Export data** pill sits beside Refresh on every tab and downloads what the
+open view is showing, as a CSV. The Graders table has a second one.
 
-- The table and the file read the same `graderCols()` and `graderTableRows()`,
-  so the file follows the pill, the grader filter and the Pacific/Manila toggle.
-- `Row Type` marks team totals. Filter them out before summing, or every number
-  doubles.
-- The grader filter on the table now uses `gFilterList`, like the KPIs. It was
-  an exact match, so typing part of a name left only the team totals.
+- `exportOf()` has one entry per view. Each reads the same filtered list its
+  renderer reads, so the file follows the pill, filters, sort and the
+  Pacific/Manila toggle. A new view needs an entry here.
+- Lists are exported in full, including past the on-screen row cap on Grading.
+- On grader tables, `Row Type` marks team totals. Filter them out before
+  summing, or every number doubles.
+- The grader filter on the table uses `gFilterList`, like the KPIs.
+
+## Large replies
+
+Vercel refuses a function reply over 4.5 MB. `api/ticker.js` gzips anything over
+1 MB; the edge queue is about 25 MB raw and 1.6 MB compressed.
+
+## Late replies
+
+`load()` drops a reply if the view has changed since it asked. Without that, a
+slow queue answer landed in whichever list was open.
